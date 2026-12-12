@@ -407,6 +407,32 @@ def jit_get_possible_moves(nowallowed:int, wins: np.ndarray, board:np.ndarray) -
                 moves[count]=i
                 count+=1
     return moves[:count]
+
+@njit(cache=True)
+def jit_seed(seed: int):
+    np.random.seed(seed)
+
+# plays random moves until the end of the game, returns result from X perspective (1, 0, -1)
+@njit
+def jit_random_playout(board: np.ndarray, wins: np.ndarray, nowallowed: int, crossNowPlaying: bool) -> int:
+    board, wins = board.copy(), wins.copy()
+    subboard_array = np.empty(9, dtype=board.dtype)
+    while True:
+        result = jit_score_game(wins)
+        if result != -2:
+            return result
+        moves = jit_get_possible_moves(nowallowed, wins, board)
+        move = moves[np.random.randint(len(moves))]
+        board[move] = 1 if crossNowPlaying else 2
+        crossNowPlaying = not crossNowPlaying
+        subboard, submove = (move // 27) * 3 + (move % 9) // 3, ((move // 9) % 3) * 3 + move % 3
+        subboard_base = (subboard // 3) * 27 + (subboard % 3) * 3
+        for y in range(3):
+            for x in range(3):
+                subboard_array[y * 3 + x] = board[subboard_base + y * 9 + x]
+        wins[subboard] = jit_score_subboard(subboard_array)
+        nowallowed = submove if wins[submove] == -2 else -1
+
 class MCTSTicTacToe(MCTSForestParticipant[GameState, int]):
     def __init__(self, model: nn.Module, device: torch.device, forest: MCTSForest[GameState, int] | None = None,
                  start_state: GameState | None = None, history_size: int = 1, cpuct: float = 1,
@@ -519,6 +545,41 @@ class MCTSTicTacToe(MCTSForestParticipant[GameState, int]):
                 self.transpositionTable.pop(key)
 
 
+# Baseline without neural network: uniform priors and value from a single random playout
+class RolloutMCTSTicTacToe(MCTSTicTacToe):
+    def __init__(self, forest: MCTSForest[GameState, int] | None = None, start_state: GameState | None = None,
+                 cpuct: float = 1):
+        super().__init__(None, None, forest, start_state=start_state, cpuct=cpuct)
+
+    def evaluate(self, node: int, path_from_root: list[tuple[int, int]]):
+        currentNode = self.transpositionTable[node]
+        gameState = currentNode.gameState
+        winsScore = self._score_game(gameState.wins)
+        if winsScore != -2:
+            currentNode.eval = winsScore if gameState.crossNowPlaying else -winsScore
+            self._backprop(path_from_root, currentNode.eval)
+            return
+        num_moves = len(currentNode.possibleMoves)
+        currentNode.possibleMovesProbabilityDist = [1 / num_moves] * num_moves
+        result = jit_random_playout(gameState.board, gameState.wins, gameState.nowallowed, gameState.crossNowPlaying)
+        currentNode.eval = result if gameState.crossNowPlaying else -result
+        self._backprop(path_from_root, currentNode.eval)
+
+
+def random_openings(num: int, rng: np.random.Generator) -> np.ndarray:
+    """Sample distinct legal two-ply openings as indices into each move list."""
+    openings = []
+    for first in range(81):
+        row, col = divmod(first, 9)
+        # A reply has eight choices only when X sends O to the board X just played in.
+        same_board = (row // 3, col // 3) == (row % 3, col % 3)
+        openings.extend((first, reply) for reply in range(8 if same_board else 9))
+    if not 1 <= num <= len(openings):
+        raise ValueError(f"number of openings must be between 1 and {len(openings)}")
+    indices = rng.choice(len(openings), size=num, replace=False)
+    return np.array(openings)[indices].T
+
+
 class Tournament():
     def __init__(self, model1: nn.Module, model2: nn.Module, device: torch.device):
         self.model1 = model1
@@ -557,13 +618,12 @@ class Tournament():
     def play(self, num_games: int, mctsiters: int):
         forest1, forest2 = MCTSForest[GameState, int](self.model1, self.device), MCTSForest[GameState, int](self.model2,
                                                                                                             self.device)
-        start_move_1 = np.random.randint(0,81, size=num_games)
-        start_move_2 = np.random.randint(0,8, size=num_games)
-        self.execute_play((forest1, forest2), True, num_games, mctsiters,np.stack([start_move_1, start_move_2]))
+        openings = random_openings(num_games, np.random.default_rng())
+        self.execute_play((forest1, forest2), True, num_games, mctsiters, openings)
         result: list[int] = [game.game_result() for game in forest1.games]
         forest1.clear()
         forest2.clear()
-        self.execute_play((forest1, forest2), False, num_games, mctsiters, np.stack([start_move_1, start_move_2]))
+        self.execute_play((forest1, forest2), False, num_games, mctsiters, openings)
         for game in forest1.games:
             result.append(-game.game_result())
         return result
