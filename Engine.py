@@ -1,4 +1,3 @@
-import random
 from abc import ABC, abstractmethod
 from typing import Generic, TypeVar
 from dataclasses import dataclass
@@ -21,7 +20,7 @@ class MCTSNode(Generic[gameStateType, gameMoveType]):
     gameState: gameStateType
     possibleMoves: list[gameMoveType]
     possibleMovesHash: list[int]
-    possibleMovesPropabilityDist: list[float]
+    possibleMovesProbabilityDist: list[float]
     possibleMovesVisitCount: list[int]
     possibleMovesEvalSum: list[float]
     depth: int
@@ -91,10 +90,10 @@ class MCTS(ABC, Generic[gameStateType, gameMoveType]):
             for idx, hash in enumerate(actNode.possibleMovesHash):
                 value = 0
                 if hash == -1:
-                    value = cpuct * actNode.possibleMovesPropabilityDist[idx] * actNodeVisitCount
+                    value = cpuct * actNode.possibleMovesProbabilityDist[idx] * actNodeVisitCount
                 else:
                     value = actNode.possibleMovesEvalSum[idx] / actNode.possibleMovesVisitCount[idx] + cpuct * \
-                            actNode.possibleMovesPropabilityDist[idx] * actNodeVisitCount / (
+                            actNode.possibleMovesProbabilityDist[idx] * actNodeVisitCount / (
                                     1 + actNode.possibleMovesVisitCount[idx])
                 if value > bestvalue:
                     bestvalue = value
@@ -110,14 +109,14 @@ class MCTS(ABC, Generic[gameStateType, gameMoveType]):
     def _add_node(self, gamestate: gameStateType, move: gameMoveType | None, depth: int,
                   path_from_root: list[tuple[int, int]]) -> int:
         if move is not None:
-            newPositon = self._apply_move(gamestate, move)
+            newPosition = self._apply_move(gamestate, move)
         else:
-            newPositon = gamestate
-        newPositionHash = self._hash_position(newPositon)
+            newPosition = gamestate
+        newPositionHash = self._hash_position(newPosition)
         if self.transpositionTable.get(newPositionHash) is not None:
             self.evaluate(newPositionHash, path_from_root)
             return newPositionHash
-        newNode = MCTSNode(1, 0, newPositon, self.get_possible_moves(newPositon), [], [], [], [], depth)
+        newNode = MCTSNode(1, 0, newPosition, self.get_possible_moves(newPosition), [], [], [], [], depth)
         num_moves = len(newNode.possibleMoves)
         newNode.possibleMovesHash, newNode.possibleMovesVisitCount, newNode.possibleMovesEvalSum = [-1] * num_moves, [0]*num_moves, [0]*num_moves
         self.transpositionTable[newPositionHash] = newNode
@@ -125,7 +124,8 @@ class MCTS(ABC, Generic[gameStateType, gameMoveType]):
         return newPositionHash
 
     def _backprop(self, path_from_root: list[tuple[int, int]], value: float):
-        value = -value #value represents eval at the leaf node which SHOULDN'T be inside path_from_root due to that we need to invert value to represent the perspective of the lowest node in the path
+        # The path ends at the leaf's parent, so negate the value to switch perspectives.
+        value = -value
         for node, idx in reversed(path_from_root):
             mcNode = self.transpositionTable[node]
             mcNode.possibleMovesVisitCount[idx] += 1
@@ -165,13 +165,13 @@ class MCTS(ABC, Generic[gameStateType, gameMoveType]):
 
 @njit
 def jit_embed_board(board: np.ndarray, wins: np.ndarray, nowallowed:int, crossNowPlaying: bool) -> np.ndarray:
-    embeded = np.zeros((3,9,9), dtype=np.float32)
+    encoded = np.zeros((3,9,9), dtype=np.float32)
     currenttoplay = 1 if crossNowPlaying else 2
     for idx, ele in enumerate(board):
         if ele == currenttoplay:
-            embeded[0,idx // 9,idx % 9] = 1
+            encoded[0,idx // 9,idx % 9] = 1
         elif not ele == 0:
-            embeded[1,idx // 9,idx % 9] = 1
+            encoded[1,idx // 9,idx % 9] = 1
     if nowallowed >= 0:
         rx, ry = nowallowed % 3, nowallowed // 3
         rx, ry = rx * 3, ry * 3
@@ -179,14 +179,14 @@ def jit_embed_board(board: np.ndarray, wins: np.ndarray, nowallowed:int, crossNo
             for y in range(3):
                 relpos = (ry + y) * 9 + rx + x
                 if board[relpos] == 0:
-                    embeded[2,ry + y,rx + x] = 1
+                    encoded[2,ry + y,rx + x] = 1
     else:
         for idx in range(81):
             if board[idx] == 0:
                 subboard = (idx // 27) * 3 + (idx % 9) // 3
                 if wins[subboard] == -2:
-                    embeded[2,idx // 9,idx % 9] = 1
-    return embeded
+                    encoded[2,idx // 9,idx % 9] = 1
+    return encoded
 
 @dataclass
 class GameState():
@@ -204,14 +204,14 @@ class GameState():
         symbols = {0: '.', 1: 'X', 2: 'O'}
         print("   A B C   D E F   G H I")
         print("  " + "—" * 25)
-        embeded = self.embed_board()
+        encoded = self.embed_board()
         for y in range(9):
             row = f"{y + 1} |"
             for x in range(9):
                 idx = y*9 + x
-                row += (symbols[self.board[idx]] if self.board[idx]!=0 else ('A' if embeded[2][y][x]==1 and show_A else symbols[0])) + " "
-                assert self.board[idx]==0 or not embeded[2][y][x]==1, "Field is both avaliable and used"
-                assert embeded[2][y][x] == 0 or self.wins[(y//3) * 3 + (x//3)] == -2, "Field avaliable when subboard solved"
+                row += (symbols[self.board[idx]] if self.board[idx]!=0 else ('A' if encoded[2][y][x]==1 and show_A else symbols[0])) + " "
+                assert self.board[idx]==0 or not encoded[2][y][x]==1, "Field is both available and used"
+                assert encoded[2][y][x] == 0 or self.wins[(y//3) * 3 + (x//3)] == -2, "Field available when subboard solved"
                 if x % 3 == 2 and x != 8:
                     row += "| "
             print(row)
@@ -229,7 +229,7 @@ class MCTSForestParticipant(MCTS[gameStateType, gameMoveType]):
 
 
 class MCTSForest(Generic[gameStateType, gameMoveType]):
-    def __init__(self, model: nn.Module, device: torch.device, shards:int = 1):
+    def __init__(self, model: nn.Module | None, device: torch.device, shards: int = 1):
         self.model, self.device = model, device
         self.games: list[MCTSForestParticipant[gameStateType, gameMoveType]] = []
         self.evalqueue: list[tuple[int, torch.Tensor, int]] = []
@@ -241,9 +241,9 @@ class MCTSForest(Generic[gameStateType, gameMoveType]):
         self.isFinished: list[bool] = []
         self.finished = 0
         assert shards > 0
-        self.shards = 1
+        self.shards = shards
 
-    def schdule_eval(self, identifier: int, toSchedule: torch.Tensor, localindex: int):
+    def schedule_eval(self, identifier: int, toSchedule: torch.Tensor, localindex: int):
         self.evalqueue.append((identifier, toSchedule, localindex))
 
     def update_cpuct(self, cpuct:float):
@@ -265,32 +265,41 @@ class MCTSForest(Generic[gameStateType, gameMoveType]):
         self.resolve_queue()
 
     def execute_queue(self):
-        if len(self.evalqueue) == 0:
+        if not self.evalqueue:
             return
-        self.old_prob, self.old_v = self.prob.detach().cpu(), self.v.detach().cpu()
+        if self.respondqueue:
+            self.old_prob, self.old_v = self.prob.detach().cpu(), self.v.detach().cpu()
+        assert self.model is not None
         with torch.inference_mode():
-            toexecute = torch.stack([tensor for _, tensor, _ in self.evalqueue])
-            if len(toexecute)<len(self.games):
-                toexecute = torch.cat([toexecute,torch.zeros((len(self.games)-len(toexecute),3,9,9))],dim=0)
-            self.prob, self.v = self.model(toexecute.to(self.device))
+            inputs = torch.stack([tensor for _, tensor, _ in self.evalqueue])
+            # Keep shapes stable for torch.compile, but only pad to one shard.
+            shard_size = math.ceil(len(self.games) / self.shards)
+            if len(inputs) < shard_size:
+                padding = inputs.new_zeros((shard_size - len(inputs), *inputs.shape[1:]))
+                inputs = torch.cat([inputs, padding])
+            self.prob, self.v = self.model(inputs.to(self.device))
             self.prob, self.v = self.prob.clone(), self.v.clone()
         self.resolve_queue()
         self.respondqueue = self.evalqueue
         self.evalqueue = []
+
     def resolve_queue(self):
+        if not self.respondqueue:
+            return
         if self.old_prob is None:
-            self.old_prob, self.old_v = self.prob.clone().detach().cpu(), self.v.clone().detach().cpu()
+            self.old_prob, self.old_v = self.prob.detach().cpu(), self.v.detach().cpu()
         for idx, (gameid, input, internal_id) in enumerate(self.respondqueue):
             self.games[gameid].postevaluate(input, self.old_prob[idx], self.old_v[idx], internal_id)
         self.respondqueue.clear()
         self.old_prob, self.old_v = None, None
+
     def execute_iterations(self, num_iters: int = 1):
         self.execute_queue()
         self.resolve_queue()
-        shardsize = math.ceil(len(self.games) / self.shards)
+        shard_size = math.ceil(len(self.games) / self.shards)
         for _ in range(num_iters):
             for shard in range(self.shards):
-                for idx in range(shardsize*shard, min(shardsize*(shard+1),len(self.games))):
+                for idx in range(shard_size * shard, min(shard_size * (shard + 1), len(self.games))):
                     self.check_finish_status(idx)
                     if not self.isFinished[idx]:
                         self.games[idx].perform_iteration()
@@ -312,6 +321,8 @@ class MCTSForest(Generic[gameStateType, gameMoveType]):
         self.games.clear()
         self.isFinished.clear()
         self.evalqueue.clear()
+        self.respondqueue.clear()
+        self.old_prob, self.old_v = None, None
         self.finished = 0
 
     def select_in_game(self, idx: int, temp: float = 0) -> int | None:
@@ -396,7 +407,7 @@ def jit_get_possible_moves(nowallowed:int, wins: np.ndarray, board:np.ndarray) -
                 moves[count]=i
                 count+=1
     return moves[:count]
-class MCTSTickTacToe(MCTSForestParticipant[GameState, int]):
+class MCTSTicTacToe(MCTSForestParticipant[GameState, int]):
     def __init__(self, model: nn.Module, device: torch.device, forest: MCTSForest[GameState, int] | None = None,
                  start_state: GameState | None = None, history_size: int = 1, cpuct: float = 1,
                  training_mode: bool = False, epsilon: float = 0, training_data_temp: float = 1.0, posteval_temp: float = 1.0, no_eval_mode: bool = False):
@@ -430,7 +441,7 @@ class MCTSTickTacToe(MCTSForestParticipant[GameState, int]):
     def _score_game(self, winsBoard: np.ndarray) -> int:
         return jit_score_game(winsBoard)
 
-    # returns -2 if game is unfinished, -1 if O is victorius, 0 for draw, and 1 if X is victorius
+    # returns -2 if game is unfinished, -1 if O is victorious, 0 for draw, and 1 if X is victorious
     def _score_subboard(self, board: np.ndarray):
         return jit_score_subboard(board)
 
@@ -457,12 +468,12 @@ class MCTSTickTacToe(MCTSForestParticipant[GameState, int]):
         if self._forest_identifier is None or self.forest is None:
             prop: torch.Tensor
             v: torch.Tensor
-            embeded = currentNode.gameState.embed_board()
+            encoded = currentNode.gameState.embed_board()
             with torch.inference_mode():
-                prop, v = self.model(embeded.unsqueeze(0).to(self.device))
-            self.postevaluate(embeded, prop.reshape(81), v[0], len(self.currentNode) - 1)
+                prop, v = self.model(encoded.unsqueeze(0).to(self.device))
+            self.postevaluate(encoded, prop.reshape(81), v[0], len(self.currentNode) - 1)
         else:
-            self.forest.schdule_eval(self._forest_identifier, currentNode.gameState.embed_board(),
+            self.forest.schedule_eval(self._forest_identifier, currentNode.gameState.embed_board(),
                                      len(self.currentNode) - 1)
 
     def postevaluate(self, input: torch.Tensor, prop: torch.Tensor, v: torch.Tensor, id: int):
@@ -470,8 +481,8 @@ class MCTSTickTacToe(MCTSForestParticipant[GameState, int]):
         value = v.item()
         movemask = input[2].reshape(81)
         currentNode.eval = value
-        currentNode.possibleMovesPropabilityDist = torch.clamp(F.softmax(prop[movemask == 1]/self.posteval_temp,
-                                                             dim=0),0.001,1).cpu().numpy().tolist()
+        priors = F.softmax(prop[movemask == 1] / self.posteval_temp, dim=0).clamp_min(0.001)
+        currentNode.possibleMovesProbabilityDist = (priors / priors.sum()).tolist()
         self._backprop(self.pathSave[id], value)
         self.pathSave.pop(id)
         self.currentNode.pop(id)
@@ -518,8 +529,8 @@ class Tournament():
                      num_games: int, mctsiters: int, start_moves: np.ndarray|None = None):
         forest1, forest2 = forests
         for _ in range(num_games):
-            forest1.add_game(MCTSTickTacToe(self.model1, self.device, forest1))
-            forest2.add_game(MCTSTickTacToe(self.model2, self.device, forest2))
+            forest1.add_game(MCTSTicTacToe(self.model1, self.device, forest1))
+            forest2.add_game(MCTSTicTacToe(self.model2, self.device, forest2))
         if start_moves is not None:
             for f in range(start_moves.shape[0]):
                 for idx in range(num_games):

@@ -10,7 +10,7 @@ import random
 import os
 import numpy as np
 
-from Engine import MCTSForest, MCTSTickTacToe, Tournament
+from Engine import MCTSForest, MCTSTicTacToe, Tournament
 from Model import PolicyNet
 
 BUFFER_SIZE = 500000
@@ -18,7 +18,7 @@ BATCH_SIZE = 1024
 NUM_PRODUCERS = 4
 NUM_ITERS = 200
 GAMES_PER_PRODUCER = 128
-TOUNAMENT_GAMES = 15
+TOURNAMENT_GAMES = 15
 REPETITION_FACTOR = 1
 SAVE_PATH = "checkpoint13/"
 LOAD_FROM_CHECKPOINT = None
@@ -35,30 +35,20 @@ class SharedReplayBuffer:
         self.prop_tensor = torch.zeros((capacity,9,9)).share_memory_()
         self.pos = mp.Value('i', 0)
         self.size = mp.Value('i', 0)
-        manager = mp.Manager()
         self.lock = mp.Lock()
         self.model_lock = mp.Lock()
         self.model = model.share_memory()
         self.training_iters = mp.Value('i', 0)
-        self.producer_commited = mp.Value('i', 0)
-    def increase_prodcuers(self):
+        self.producer_committed = mp.Value('i', 0)
+    def increase_producers(self):
         with self.lock:
-            self.producer_commited.value += 1
-    def commited_producers(self):
+            self.producer_committed.value += 1
+    def committed_producers(self):
         with self.lock:
-            return self.producer_commited.value
-    def clear_comitted(self):
+            return self.producer_committed.value
+    def clear_committed(self):
         with self.lock:
-            self.producer_commited.value = 0
-    def add(self, data, target, prop):
-        with self.lock:
-            idx = self.pos.value
-            self.data_tensor[idx] = data
-            self.target_tensor[idx] = target
-            self.prop_tensor[idx] = prop
-            self.pos.value = (self.pos.value + 1) % self.capacity
-            if self.size.value < self.capacity:
-                self.size.value += 1
+            self.producer_committed.value = 0
     def get_model_copy(self):
         with self.model_lock:
             return deepcopy(self.model)
@@ -71,9 +61,6 @@ class SharedReplayBuffer:
 
             indices = torch.randint(0, current_size, (batch_size,))
             return self.data_tensor[indices], self.target_tensor[indices], self.prop_tensor[indices]
-    def get_best_model_ver(self):
-        with self.model_lock:
-            return self.version.value
     def bump_iter(self):
         with self.lock:
             self.training_iters.value += 1
@@ -138,12 +125,11 @@ def producer_process(rank, buffer: SharedReplayBuffer, stop_event):
     random.seed(rank)
     np.random.seed(rank)
     torch.manual_seed(rank)
-    global_counter = 0
 
     while not stop_event.is_set():
         compiled_model = torch.compile(buffer.get_model_copy().to(DEVICE), mode="max-autotune")
         compiled_model.eval()
-        forest = MCTSForest(compiled_model,DEVICE,shards=2)
+        forest = MCTSForest(compiled_model,DEVICE,shards=1)
         training_temp = 2
         if buffer.training_iters.value < 5:
             cpuct = 2
@@ -154,14 +140,13 @@ def producer_process(rank, buffer: SharedReplayBuffer, stop_event):
         elif buffer.training_iters.value > 8:
             training_temp = 1
         for _ in range(GAMES_PER_PRODUCER):
-            forest.add_game(MCTSTickTacToe(compiled_model,DEVICE,forest,training_mode=True, epsilon=0.25, cpuct=cpuct, training_data_temp= training_temp, posteval_temp=training_temp/1.3))
+            forest.add_game(MCTSTicTacToe(compiled_model,DEVICE,forest,training_mode=True, epsilon=0.25, cpuct=cpuct, training_data_temp= training_temp, posteval_temp=training_temp/1.3))
         local_counter = 1
         while not forest.are_all_finished():
             forest.execute_iterations(NUM_ITERS)
             forest.step_forward(training_temp if local_counter < 30 else 0)
             print(f"Producer {rank} executed move {local_counter}")
             local_counter += 1
-        commited = 0
         data_list, target_list, prop_list = [], [], []
         for game in forest.games:
             samples = game.get_training_data()
@@ -181,17 +166,15 @@ def producer_process(rank, buffer: SharedReplayBuffer, stop_event):
                     target_list.append(value)
                     prop_list.append(p_flip)
         buffer.add_batch(data_list, target_list, prop_list)
-        commited += len(data_list)
-        print(f"Producer {rank} comitted new games({commited} new moves)")
-        buffer.increase_prodcuers()
-        global_counter += 1
+        print(f"Producer {rank} committed {len(data_list)} samples")
+        buffer.increase_producers()
 
 
 
 def consumer_process(buffer:SharedReplayBuffer, stop_event, load_path):
     torch.set_float32_matmul_precision('high')
     print("Learner started.")
-    model = buffer.model
+    model = buffer.get_model_copy().to(DEVICE)
     optimizer = optim.AdamW(model.parameters(), lr=1e-4, weight_decay=5e-3)
     step = 0
     best_model = PolicyNet(num_blocks=8).to(DEVICE)
@@ -202,20 +185,18 @@ def consumer_process(buffer:SharedReplayBuffer, stop_event, load_path):
         step = load_dict["step"]
     while not stop_event.is_set():
         value_loss_sum, policy_loss_sum = 0, 0
-        num = buffer.commited_producers()
+        num = buffer.committed_producers()
 
         if num < NUM_PRODUCERS:
             time.sleep(10)  # Wait for buffer to fill
             continue
-        buffer.clear_comitted()
+        buffer.clear_committed()
         print(f"[Learner] Step {step} validating model against old data")
         num_of_samples = len(buffer)
-        counter=0
         model.eval()
         for i in range(0,num_of_samples,BATCH_SIZE):
-            data, target, prop_target = buffer.get_data(i,BATCH_SIZE)
+            data, target, prop_target = buffer.get_data(i, min(BATCH_SIZE, num_of_samples - i))
             data, target, prop_target = data.to(DEVICE), target.to(DEVICE), prop_target.to(DEVICE)
-            counter+=1
             with torch.no_grad():
                 p, v = model(data)
                 p = p.reshape(-1, 9, 9)
@@ -223,9 +204,9 @@ def consumer_process(buffer:SharedReplayBuffer, stop_event, load_path):
                 log_probs = F.log_softmax(p.reshape(-1, 81), dim=1)
                 prop_target = prop_target.reshape(-1, 81)
                 value_loss, policy_loss = F.mse_loss(target, v), -(prop_target * log_probs).sum(dim=1).mean()
-                value_loss_sum += value_loss.item()
-                policy_loss_sum += policy_loss.item()
-        print(f"Step {step} valid losses: Policy loss {policy_loss_sum/counter}, Value loss {value_loss_sum/counter}")
+                value_loss_sum += value_loss.item() * len(data)
+                policy_loss_sum += policy_loss.item() * len(data)
+        print(f"Step {step} valid losses: Policy loss {policy_loss_sum/num_of_samples}, Value loss {value_loss_sum/num_of_samples}")
         policy_loss_sum, value_loss_sum = 0, 0
         model.train()
         counter = 0
@@ -246,6 +227,8 @@ def consumer_process(buffer:SharedReplayBuffer, stop_event, load_path):
             value_loss_sum += value_loss.item()
             policy_loss_sum += policy_loss.item()
         step += 1
+        with buffer.model_lock:
+            buffer.model.load_state_dict(model.state_dict())
 
         print(f"[Learner] Step {step} | Value Loss: {value_loss_sum / counter} | Policy Loss: {policy_loss_sum / counter} | Buffer Size: {buffer.size.value}")
         buffer.clear(amount=num_of_samples)
@@ -256,24 +239,25 @@ def consumer_process(buffer:SharedReplayBuffer, stop_event, load_path):
                     'model': model.state_dict(),
                     'optimizer': optimizer.state_dict()
             }
-            torch.save(checkpoint, f"{SAVE_PATH}step_{step}.pt")
+            os.makedirs(SAVE_PATH, exist_ok=True)
+            torch.save(checkpoint, os.path.join(SAVE_PATH, f"step_{step}.pt"))
         if step%40 == 0:
             oldmodel_traced = torch.compile(best_model.to(DEVICE), mode="max-autotune")
             newmodel_traced = torch.compile(deepcopy(model).to(DEVICE), mode="max-autotune")
             newmodel_traced.eval()
             oldmodel_traced.eval()
             tournament = Tournament(newmodel_traced,oldmodel_traced,DEVICE)
-            result = tournament.play(TOUNAMENT_GAMES,NUM_ITERS)
+            result = tournament.play(TOURNAMENT_GAMES,NUM_ITERS)
             result = np.array(result)
             wins = np.sum(result==1)
-            print(f"Tournament results {wins} / {TOUNAMENT_GAMES*2} (lost: {np.sum(result==-1)}): {wins/(TOUNAMENT_GAMES*2)}")
-            if wins/(TOUNAMENT_GAMES*2) >= 0.55:
+            print(f"Tournament results {wins} / {TOURNAMENT_GAMES*2} (lost: {np.sum(result==-1)}): {wins/(TOURNAMENT_GAMES*2)}")
+            if wins/(TOURNAMENT_GAMES*2) >= 0.55:
                 best_model = deepcopy(model)
 
 if __name__ == '__main__':
     mp.set_start_method('spawn', force=True)
     torch.set_float32_matmul_precision('high')
-    model = PolicyNet(num_blocks=8).to(DEVICE)
+    model = PolicyNet(num_blocks=8)  # Share completed weights on CPU.
     if LOAD_FROM_CHECKPOINT is not None:
         model.load_state_dict(torch.load(LOAD_FROM_CHECKPOINT)["model"])
     shared_buffer = SharedReplayBuffer(BUFFER_SIZE,model)
