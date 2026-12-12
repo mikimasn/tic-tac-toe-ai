@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="330" viewBox="0 0 912 330" role="img" aria-labelledby="title description">
+  <title id="title">Score against rollout MCTS by learner step</title>
+  <desc id="description">Each checkpoint played 50 games. The agent used 400 simulations per move and the opponent used 4,000.</desc>
+  <rect width="912" height="330" rx="8" fill="#f7fafb"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#34495a" font-size="14">
+    <text x="76" y="29" font-weight="bold" fill="#19384a">Score</text>
+    <text x="870" y="29" text-anchor="end">50 games per checkpoint</text>
+    <path d="M76 260 H870" stroke="#d3dfe4"/>
+    <text x="62" y="265" text-anchor="end">0%</text>
+    <path d="M76 210 H870" stroke="#d3dfe4"/>
+    <text x="62" y="215" text-anchor="end">25%</text>
+    <path d="M76 160 H870" stroke="#96aab8" stroke-dasharray="6 5"/>
+    <text x="62" y="165" text-anchor="end">50%</text>
+    <path d="M76 110 H870" stroke="#d3dfe4"/>
+    <text x="62" y="115" text-anchor="end">75%</text>
+    <path d="M76 60 H870" stroke="#d3dfe4"/>
+    <text x="62" y="65" text-anchor="end">100%</text>
+    <polyline points="86,256 166,214 246,160 326,114 406,106 486,102 566,96 646,68 726,92 846,78" fill="none" stroke="#027b77" stroke-width="3.5" stroke-linejoin="round"/>
+    <circle cx="86" cy="256" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="86" y="242" text-anchor="middle" fill="#005e5c" font-weight="bold">2%</text>
+    <text x="86" y="284" text-anchor="middle">20</text>
+    <circle cx="166" cy="214" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="166" y="200" text-anchor="middle" fill="#005e5c" font-weight="bold">23%</text>
+    <text x="166" y="284" text-anchor="middle">60</text>
+    <circle cx="246" cy="160" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="246" y="146" text-anchor="middle" fill="#005e5c" font-weight="bold">50%</text>
+    <text x="246" y="284" text-anchor="middle">100</text>
+    <circle cx="326" cy="114" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="326" y="100" text-anchor="middle" fill="#005e5c" font-weight="bold">73%</text>
+    <text x="326" y="284" text-anchor="middle">140</text>
+    <circle cx="406" cy="106" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="406" y="92" text-anchor="middle" fill="#005e5c" font-weight="bold">77%</text>
+    <text x="406" y="284" text-anchor="middle">180</text>
+    <circle cx="486" cy="102" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="486" y="88" text-anchor="middle" fill="#005e5c" font-weight="bold">79%</text>
+    <text x="486" y="284" text-anchor="middle">220</text>
+    <circle cx="566" cy="96" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="566" y="82" text-anchor="middle" fill="#005e5c" font-weight="bold">82%</text>
+    <text x="566" y="284" text-anchor="middle">260</text>
+    <circle cx="646" cy="68" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="646" y="94" text-anchor="middle" fill="#005e5c" font-weight="bold">96%</text>
+    <text x="646" y="284" text-anchor="middle">300</text>
+    <circle cx="726" cy="92" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="726" y="78" text-anchor="middle" fill="#005e5c" font-weight="bold">84%</text>
+    <text x="726" y="284" text-anchor="middle">340</text>
+    <circle cx="846" cy="78" r="5.6" fill="#027b77" stroke="#f7fafb" stroke-width="2"/>
+    <text x="846" y="104" text-anchor="middle" fill="#005e5c" font-weight="bold">91%</text>
+    <text x="846" y="284" text-anchor="middle">400</text>
+    <text x="466" y="314" text-anchor="middle" font-weight="bold">Learner step</text>
+  </g>
+</svg>
